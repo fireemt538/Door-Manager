@@ -1,0 +1,179 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @Binding var path: [UUID]
+
+    @State private var exportDocument: ConfigDocument?
+    @State private var showExporter = false
+    @State private var showImporter = false
+    @State private var pendingImport: Data?
+    @State private var showImportChoice = false
+    @State private var alertMessage: String?
+
+    private var versionText: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        return "Version \(v)"
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            Form {
+                Section {
+                    Toggle(isOn: $store.confirmBeforeAction) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Confirm before opening or closing")
+                            Text("Show a pop-up when you tap a door button.")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("General")
+                }
+
+                Section {
+                    ForEach(store.controllers) { controller in
+                        NavigationLink(value: controller.id) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(controller.name.isEmpty ? "Unnamed controller" : controller.name)
+                                Text("\(controller.host.isEmpty ? "No address" : controller.host):\(controller.port) · \(controller.doors.count) door\(controller.doors.count == 1 ? "" : "s")")
+                                    .font(.footnote)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    Button {
+                        let controller = store.addController()
+                        path.append(controller.id)
+                    } label: {
+                        Label("Add controller", systemImage: "plus")
+                    }
+                } header: {
+                    Text("Controllers")
+                }
+
+                Section {
+                    Button {
+                        do {
+                            exportDocument = ConfigDocument(data: try store.exportData())
+                            showExporter = true
+                        } catch {
+                            alertMessage = "Couldn't create the export file."
+                        }
+                    } label: {
+                        Label("Export settings", systemImage: "square.and.arrow.up")
+                    }
+                    .fileExporter(
+                        isPresented: $showExporter,
+                        document: exportDocument,
+                        contentType: .json,
+                        defaultFilename: "DoorManager-Settings"
+                    ) { result in
+                        if case .failure = result { alertMessage = "Couldn't save the export file." }
+                    }
+
+                    Button {
+                        showImporter = true
+                    } label: {
+                        Label("Import settings", systemImage: "square.and.arrow.down")
+                    }
+                    .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
+                        handleImporter(result)
+                    }
+                } header: {
+                    Text("Backup")
+                } footer: {
+                    Text("Exports controllers, doors, photos, and app passwords to a JSON file. Keep that file private.")
+                }
+
+                Section {
+                    HStack(spacing: 12) {
+                        Image("AppLogo")
+                            .resizable()
+                            .frame(width: 44, height: 44)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Door Manager").fontWeight(.semibold)
+                            Text(versionText).font(.footnote).foregroundColor(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .navigationDestination(for: UUID.self) { id in
+                ControllerEditView(controller: binding(for: id), onDelete: { delete(id) })
+            }
+            .confirmationDialog("Import settings", isPresented: $showImportChoice, titleVisibility: .visible) {
+                Button("Replace everything", role: .destructive) { runImport(replace: true) }
+                Button("Add to existing") { runImport(replace: false) }
+                Button("Cancel", role: .cancel) { pendingImport = nil }
+            } message: {
+                Text("Replace your current controllers, or add the imported ones to them?")
+            }
+            .alert("Door Manager", isPresented: Binding(
+                get: { alertMessage != nil },
+                set: { if !$0 { alertMessage = nil } })
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(alertMessage ?? "")
+            }
+        }
+    }
+
+    // MARK: Helpers
+
+    private func binding(for id: UUID) -> Binding<Controller> {
+        Binding(
+            get: { store.controllers.first(where: { $0.id == id }) ?? Controller(name: "", host: "", doors: []) },
+            set: { newValue in
+                if let index = store.controllers.firstIndex(where: { $0.id == id }) {
+                    store.controllers[index] = newValue
+                }
+            })
+    }
+
+    private func delete(_ id: UUID) {
+        path.removeAll()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            store.controllers.removeAll { $0.id == id }
+        }
+    }
+
+    private func handleImporter(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url) {
+                pendingImport = data
+                showImportChoice = true
+            } else {
+                alertMessage = "Couldn't read that file."
+            }
+        case .failure:
+            alertMessage = "Couldn't open that file."
+        }
+    }
+
+    private func runImport(replace: Bool) {
+        guard let data = pendingImport else { return }
+        pendingImport = nil
+        do {
+            let count = try store.importData(data, replace: replace)
+            alertMessage = "Imported \(count) controller\(count == 1 ? "" : "s")."
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+}
