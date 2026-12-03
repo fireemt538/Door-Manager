@@ -13,6 +13,21 @@ struct SettingsView: View {
     @State private var showImportChoice = false
     @State private var alertMessage: String?
 
+    private static let swatches: [(name: String, hex: String)] = [
+        ("Light blue", "D6E8FA"),
+        ("Mint", "D8F0E0"),
+        ("Lavender", "E6DDF7"),
+        ("Sand", "F5E9D3"),
+        ("Gray", "E5E5EA"),
+        ("Navy", "0D1726")
+    ]
+
+    private var backgroundBinding: Binding<Color> {
+        Binding(
+            get: { store.backgroundColor },
+            set: { store.backgroundHex = $0.hexString() })
+    }
+
     private var versionText: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
         return "Version \(v)"
@@ -21,6 +36,56 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack(path: $path) {
             Form {
+                Section {
+                    HStack {
+                        Text("Page title")
+                        TextField(AppStore.defaultTitle, text: $store.appTitle)
+                            .multilineTextAlignment(.trailing)
+                            .submitLabel(.done)
+                    }
+                    Toggle(isOn: $store.darkModeEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Dark mode")
+                            Text("Off uses the light theme.")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("Background color")
+                            Spacer()
+                            ColorPicker("Background color", selection: backgroundBinding, supportsOpacity: false)
+                                .labelsHidden()
+                        }
+                        HStack(spacing: 12) {
+                            ForEach(Self.swatches, id: \.hex) { swatch in
+                                Button {
+                                    store.backgroundHex = swatch.hex
+                                } label: {
+                                    Circle()
+                                        .fill(Color(hex: swatch.hex) ?? .gray)
+                                        .frame(width: 30, height: 30)
+                                        .overlay(Circle().stroke(
+                                            store.backgroundHex == swatch.hex ? Color.accentColor : Color.primary.opacity(0.2),
+                                            lineWidth: store.backgroundHex == swatch.hex ? 3 : 1))
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel(swatch.name)
+                            }
+                        }
+                        if store.backgroundHex != nil {
+                            Button("Reset to default") { store.backgroundHex = nil }
+                                .buttonStyle(.borderless)
+                                .font(.footnote)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("Appearance")
+                }
+
                 Section {
                     Toggle(isOn: $store.confirmBeforeAction) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -32,6 +97,29 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("General")
+                }
+
+                Section {
+                    Toggle(isOn: $store.showCameraOnClose) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Show camera after Close")
+                            Text("Opens the door's stream, then closes it automatically.")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    Stepper(value: $store.streamSeconds, in: 5...120, step: 5) {
+                        HStack {
+                            Text("Stream length")
+                            Spacer()
+                            Text("\(store.streamSeconds) seconds")
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Camera streams")
+                } footer: {
+                    Text("Turn on the stream for each door in its own settings, and enter that door's RTSP address.")
                 }
 
                 Section {
@@ -86,7 +174,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Backup")
                 } footer: {
-                    Text("Exports controllers, doors, photos, and app passwords to a JSON file. Keep that file private.")
+                    Text("Exports controllers, doors, photos, stream addresses, and app passwords to a JSON file. Keep that file private.")
                 }
 
                 Section {
@@ -102,6 +190,8 @@ struct SettingsView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(store.backgroundColor.ignoresSafeArea())
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

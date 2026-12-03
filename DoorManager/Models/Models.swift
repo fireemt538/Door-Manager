@@ -9,6 +9,46 @@ struct Door: Identifiable, Codable, Equatable {
     var relayPin: Int
     /// File name inside the DoorImages folder.
     var imageName: String?
+    /// Show the camera stream after tapping Close on this door.
+    var streamEnabled: Bool = false
+    /// RTSP address of the camera watching this door.
+    var streamURL: String = ""
+
+    init(id: UUID = UUID(), label: String, statusPin: Int, relayPin: Int,
+         imageName: String? = nil, streamEnabled: Bool = false, streamURL: String = "") {
+        self.id = id
+        self.label = label
+        self.statusPin = statusPin
+        self.relayPin = relayPin
+        self.imageName = imageName
+        self.streamEnabled = streamEnabled
+        self.streamURL = streamURL
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, statusPin, relayPin, imageName, streamEnabled, streamURL
+    }
+
+    // Tolerant decoding so settings saved by older versions still load.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        label = try c.decode(String.self, forKey: .label)
+        statusPin = try c.decode(Int.self, forKey: .statusPin)
+        relayPin = try c.decode(Int.self, forKey: .relayPin)
+        imageName = try c.decodeIfPresent(String.self, forKey: .imageName)
+        streamEnabled = try c.decodeIfPresent(Bool.self, forKey: .streamEnabled) ?? false
+        streamURL = try c.decodeIfPresent(String.self, forKey: .streamURL) ?? ""
+    }
+
+    /// A usable stream address, or nil when streaming isn't set up for this door.
+    var validStreamURL: URL? {
+        let trimmed = streamURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let url = URL(string: trimmed), url.scheme != nil, url.host != nil else {
+            return nil
+        }
+        return url
+    }
 }
 
 struct Controller: Identifiable, Codable, Equatable {
@@ -31,6 +71,8 @@ struct ExportDoor: Codable {
     var statusPin: Int
     var relayPin: Int
     var imageBase64: String?
+    var streamEnabled: Bool?
+    var streamURL: String?
 }
 
 struct ExportController: Codable {
@@ -45,5 +87,10 @@ struct ExportFile: Codable {
     var format: String = "DoorManager"
     var version: Int = 1
     var confirmBeforeAction: Bool
+    var darkModeEnabled: Bool?
+    var showCameraOnClose: Bool?
+    var streamSeconds: Int?
+    var backgroundHex: String?
+    var appTitle: String?
     var controllers: [ExportController]
 }

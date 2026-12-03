@@ -3,9 +3,12 @@ import PhotosUI
 import UIKit
 
 struct DoorEditView: View {
+    @EnvironmentObject private var store: AppStore
     @Binding var door: Door
     @State private var pickerItem: PhotosPickerItem?
     @State private var showCamera = false
+    @State private var testStream: ActiveStream?
+    @State private var streamMessage: String?
 
     private func pinText(_ pin: Int, analog: Bool) -> String {
         analog ? "\(pin) (A\(pin))" : "\(pin) (D\(pin))"
@@ -65,7 +68,33 @@ struct DoorEditView: View {
             } footer: {
                 Text("Status pin is the number the Arduino reports in its XML (A3 is 3). Relay pin is the digital pin that triggers the door (D6 is 6).")
             }
+
+            Section {
+                Toggle("Enable RTSP stream on this door", isOn: $door.streamEnabled)
+                TextField("rtsp://user:password@192.168.0.50:554/stream1", text: $door.streamURL)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.system(size: 14))
+                Button {
+                    if let url = door.validStreamURL {
+                        testStream = ActiveStream(title: door.label, url: url)
+                    } else {
+                        streamMessage = "Enter a full stream address first, like rtsp://192.168.0.50:554/stream1."
+                    }
+                } label: {
+                    Label("Test stream", systemImage: "play.circle")
+                }
+            } header: {
+                Text("Camera stream")
+            } footer: {
+                Text(store.showCameraOnClose
+                     ? "When this is on, tapping Close on this door opens the live stream for \(store.streamSeconds) seconds. Stream addresses often include the camera's password."
+                     : "Camera streams are switched off in Settings. Turn on \"Show camera after Close\" to use this.")
+            }
         }
+        .scrollContentBackground(.hidden)
+        .background(store.backgroundColor.ignoresSafeArea())
         .navigationTitle(door.label.isEmpty ? "Door" : door.label)
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: pickerItem) { item in
@@ -82,6 +111,29 @@ struct DoorEditView: View {
                 if let name = ImageStore.save(image: image) { door.imageName = name }
             }
             .ignoresSafeArea()
+        }
+        .sheet(item: $testStream) { stream in
+            ZStack {
+                store.backgroundColor.ignoresSafeArea()
+                VStack {
+                    StreamPanel(
+                        title: stream.title,
+                        url: stream.url,
+                        seconds: store.streamSeconds,
+                        onClose: { testStream = nil })
+                        .padding(14)
+                    Spacer()
+                }
+            }
+            .presentationDetents([.medium])
+        }
+        .alert("Camera stream", isPresented: Binding(
+            get: { streamMessage != nil },
+            set: { if !$0 { streamMessage = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(streamMessage ?? "")
         }
     }
 

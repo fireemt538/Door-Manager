@@ -8,6 +8,7 @@ struct DoorManagerApp: App {
         WindowGroup {
             DashboardView()
                 .environmentObject(store)
+                .preferredColorScheme(store.darkModeEnabled ? .dark : .light)
         }
     }
 }

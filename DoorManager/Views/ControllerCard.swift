@@ -2,16 +2,17 @@ import SwiftUI
 
 struct ControllerCard: View {
     @ObservedObject var monitor: ControllerMonitor
+    var compact: Bool = false
     let onTap: (Door) -> Void
 
     /// Always 3 columns, so every door tile is the same size on every controller.
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 3)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: compact ? 6 : 10) {
             HStack {
                 Text(monitor.controller.name)
-                    .font(.headline)
+                    .font(compact ? .subheadline.weight(.semibold) : .headline)
                 Spacer()
                 HStack(spacing: 4) {
                     Image(systemName: monitor.isOnline ? "wifi" : "wifi.slash")
@@ -34,12 +35,13 @@ struct ControllerCard: View {
                             state: monitor.state(for: door),
                             statusText: monitor.statusText(for: door),
                             isBusy: monitor.operating.contains(door.id),
+                            compact: compact,
                             action: { onTap(door) })
                     }
                 }
             }
         }
-        .padding(10)
+        .padding(compact ? 8 : 10)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(RoundedRectangle(cornerRadius: 18))
     }
@@ -50,6 +52,7 @@ struct DoorTile: View {
     let state: DoorState
     let statusText: String
     let isBusy: Bool
+    var compact: Bool = false
     let action: () -> Void
 
     private var textColor: Color {
@@ -81,16 +84,18 @@ struct DoorTile: View {
     }
 
     var body: some View {
-        VStack(spacing: 4) {
-            DoorPhoto(imageName: door.imageName, height: 54)
+        VStack(spacing: compact ? 2 : 4) {
+            if !compact {
+                DoorPhoto(imageName: door.imageName, height: 54)
+            }
 
             Text(door.label)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: compact ? 11 : 12, weight: .semibold))
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
                 .foregroundColor(textColor)
-                .frame(height: 32)
+                .frame(height: compact ? 28 : 32)
 
             Text(statusText)
                 .font(.system(size: 11))
@@ -98,7 +103,7 @@ struct DoorTile: View {
                 .minimumScaleFactor(0.8)
                 .foregroundColor(textColor)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             // Pinned to the bottom of the tile.
             Button(action: action) {
@@ -109,8 +114,8 @@ struct DoorTile: View {
                         Text(buttonTitle)
                     }
                 }
-                .font(.system(size: 13, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 32)
+                .font(.system(size: compact ? 12 : 13, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: compact ? 28 : 32)
                 .background(Color.primary)
                 .foregroundColor(Color(.systemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 9))
@@ -119,9 +124,9 @@ struct DoorTile: View {
             .disabled(isBusy || state == .unknown)
             .opacity(state == .unknown ? 0.45 : 1)
         }
-        .padding(6)
+        .padding(compact ? 5 : 6)
         .frame(maxWidth: .infinity)
-        .frame(height: 168)
+        .frame(height: compact ? 100 : 168)
         .background(fill)
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(border, lineWidth: 1))

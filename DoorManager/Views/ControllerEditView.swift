@@ -1,9 +1,16 @@
 import SwiftUI
 
 struct ControllerEditView: View {
+    @EnvironmentObject private var store: AppStore
     @Binding var controller: Controller
     let onDelete: () -> Void
     @State private var confirmDelete = false
+
+    private func doorSummary(_ door: Door) -> String {
+        var text = "status \(door.statusPin) · relay \(door.relayPin)"
+        if door.streamEnabled { text += " · camera" }
+        return text
+    }
 
     var body: some View {
         Form {
@@ -32,7 +39,7 @@ struct ControllerEditView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(door.label.isEmpty ? "Unnamed door" : door.label)
-                            Text("status \(door.statusPin) · relay \(door.relayPin)")
+                            Text(doorSummary(door))
                                 .font(.footnote)
                                 .foregroundColor(.secondary)
                         }
@@ -55,6 +62,8 @@ struct ControllerEditView: View {
                 Button("Delete controller", role: .destructive) { confirmDelete = true }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(store.backgroundColor.ignoresSafeArea())
         .navigationTitle(controller.name.isEmpty ? "Controller" : controller.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { EditButton() }

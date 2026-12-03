@@ -9,6 +9,9 @@ MyDoorOpener-compatible sketch.
 - Optional photo on each door tile (photo library or camera)
 - Confirmation pop-up before opening or closing, with a switch to turn it off in Settings
 - Export and import all controllers, doors, photos, and passwords as a JSON file
+- Light blue background, with a dark mode switch in Settings
+- Optional live RTSP camera pop-up after Close, per door, for a set number of seconds (uses VLCKit)
+- "Pull to refresh status" at the bottom of the dashboard
 - Duck app icon, blue accent color, iOS 16+
 
 ## Build it on GitHub (no Mac needed)
@@ -29,6 +32,18 @@ The `.ipa` is **unsigned**. Apple only lets you run an app after it is signed wi
 - **Paid developer account:** the workflow can be extended to sign and upload to TestFlight.
 
 Change the bundle ID in `project.yml` (`PRODUCT_BUNDLE_IDENTIFIER`) to something unique to you if signing complains.
+
+## Camera streams (RTSP)
+
+1. Settings > **Show camera after Close** (on by default) and **Stream length** (5 to 120 seconds).
+2. Settings > controller > door > **Enable RTSP stream on this door**, then enter the camera address, for example
+   `rtsp://user:password@192.168.0.50:554/stream1`. Use **Test stream** to check it.
+3. Confirm a **Close** on that door. The stream opens at the top, the door buttons shrink and move to the lower part
+   of the screen, and everything returns to normal when the stream times out or you tap the X.
+
+Streaming uses [VLCKit](https://code.videolan.org/videolan/VLCKit) through the `koombea/vlckit-spm` Swift package,
+which GitHub downloads during the build. It adds roughly 50 MB or more to the app. Stream addresses can contain the
+camera password and are included in exported settings.
 
 ## First launch
 
@@ -69,3 +84,11 @@ DoorManager/
   Views/                    Dashboard, tiles, confirm pop-up, settings
   Assets.xcassets/          App icon (duck), accent color
 ```
+
+## If the build workflow is missing on GitHub
+
+Dot-folders are often skipped by drag-and-drop uploads. If the **Actions** tab shows no workflow:
+
+1. In your repo choose **Add file > Create new file**.
+2. In the name box type `.github/workflows/build.yml` (typing the slashes creates the folders).
+3. Paste in the contents of `build.yml` from the top level of this folder, then commit.

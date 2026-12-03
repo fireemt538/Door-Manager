@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 enum ImportError: LocalizedError {
     case notDoorManagerFile
@@ -7,14 +7,64 @@ enum ImportError: LocalizedError {
     }
 }
 
+private struct PersistedConfig: Codable {
+    var controllers: [Controller]
+    var confirmBeforeAction: Bool
+    var darkModeEnabled: Bool
+    var showCameraOnClose: Bool
+    var streamSeconds: Int
+    var backgroundHex: String?
+    var appTitle: String?
+
+    init(controllers: [Controller], confirmBeforeAction: Bool, darkModeEnabled: Bool,
+         showCameraOnClose: Bool, streamSeconds: Int, backgroundHex: String?, appTitle: String?) {
+        self.controllers = controllers
+        self.confirmBeforeAction = confirmBeforeAction
+        self.darkModeEnabled = darkModeEnabled
+        self.showCameraOnClose = showCameraOnClose
+        self.streamSeconds = streamSeconds
+        self.backgroundHex = backgroundHex
+        self.appTitle = appTitle
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case controllers, confirmBeforeAction, darkModeEnabled, showCameraOnClose, streamSeconds, backgroundHex, appTitle
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        controllers = try c.decode([Controller].self, forKey: .controllers)
+        confirmBeforeAction = try c.decodeIfPresent(Bool.self, forKey: .confirmBeforeAction) ?? true
+        darkModeEnabled = try c.decodeIfPresent(Bool.self, forKey: .darkModeEnabled) ?? false
+        showCameraOnClose = try c.decodeIfPresent(Bool.self, forKey: .showCameraOnClose) ?? true
+        streamSeconds = try c.decodeIfPresent(Int.self, forKey: .streamSeconds) ?? 15
+        backgroundHex = try c.decodeIfPresent(String.self, forKey: .backgroundHex)
+        appTitle = try c.decodeIfPresent(String.self, forKey: .appTitle)
+    }
+}
+
 @MainActor
 final class AppStore: ObservableObject {
     @Published var controllers: [Controller] { didSet { persist() } }
     @Published var confirmBeforeAction: Bool { didSet { persist() } }
+    @Published var darkModeEnabled: Bool { didSet { persist() } }
+    @Published var showCameraOnClose: Bool { didSet { persist() } }
+    @Published var streamSeconds: Int { didSet { persist() } }
+    /// Custom background color as RRGGBB; nil means the default light blue (dark navy in dark mode).
+    @Published var backgroundHex: String? { didSet { persist() } }
+    /// Title shown at the top of the main page.
+    @Published var appTitle: String { didSet { persist() } }
 
-    private struct Persisted: Codable {
-        var controllers: [Controller]
-        var confirmBeforeAction: Bool
+    static let defaultTitle = "Door Manager"
+
+    /// The title to show; falls back to the default if left blank.
+    var displayTitle: String {
+        let t = appTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? Self.defaultTitle : t
+    }
+
+    var backgroundColor: Color {
+        backgroundHex.flatMap { Color(hex: $0) } ?? Theme.background
     }
 
     private static let fileURL: URL = {
@@ -25,12 +75,22 @@ final class AppStore: ObservableObject {
 
     init() {
         if let data = try? Data(contentsOf: Self.fileURL),
-           let saved = try? JSONDecoder().decode(Persisted.self, from: data) {
+           let saved = try? JSONDecoder().decode(PersistedConfig.self, from: data) {
             controllers = saved.controllers
             confirmBeforeAction = saved.confirmBeforeAction
+            darkModeEnabled = saved.darkModeEnabled
+            showCameraOnClose = saved.showCameraOnClose
+            streamSeconds = saved.streamSeconds
+            backgroundHex = saved.backgroundHex
+            appTitle = saved.appTitle ?? Self.defaultTitle
         } else {
             controllers = [Self.defaultController()]
             confirmBeforeAction = true
+            darkModeEnabled = false
+            showCameraOnClose = true
+            streamSeconds = 15
+            backgroundHex = nil
+            appTitle = Self.defaultTitle
         }
     }
 
@@ -53,7 +113,14 @@ final class AppStore: ObservableObject {
     }
 
     private func persist() {
-        let payload = Persisted(controllers: controllers, confirmBeforeAction: confirmBeforeAction)
+        let payload = PersistedConfig(
+            controllers: controllers,
+            confirmBeforeAction: confirmBeforeAction,
+            darkModeEnabled: darkModeEnabled,
+            showCameraOnClose: showCameraOnClose,
+            streamSeconds: streamSeconds,
+            backgroundHex: backgroundHex,
+            appTitle: appTitle)
         if let data = try? JSONEncoder().encode(payload) {
             try? data.write(to: Self.fileURL, options: .atomic)
         }
@@ -66,13 +133,20 @@ final class AppStore: ObservableObject {
     func exportData() throws -> Data {
         let file = ExportFile(
             confirmBeforeAction: confirmBeforeAction,
+            darkModeEnabled: darkModeEnabled,
+            showCameraOnClose: showCameraOnClose,
+            streamSeconds: streamSeconds,
+            backgroundHex: backgroundHex,
+            appTitle: appTitle,
             controllers: controllers.map { c in
                 ExportController(
                     name: c.name, host: c.host, port: c.port, password: c.password,
                     doors: c.doors.map { d in
                         ExportDoor(
                             label: d.label, statusPin: d.statusPin, relayPin: d.relayPin,
-                            imageBase64: d.imageName.flatMap { ImageStore.data(named: $0)?.base64EncodedString() })
+                            imageBase64: d.imageName.flatMap { ImageStore.data(named: $0)?.base64EncodedString() },
+                            streamEnabled: d.streamEnabled,
+                            streamURL: d.streamURL)
                     })
             })
         let encoder = JSONEncoder()
@@ -93,12 +167,21 @@ final class AppStore: ObservableObject {
                     let image = d.imageBase64
                         .flatMap { Data(base64Encoded: $0) }
                         .flatMap { ImageStore.save(imageData: $0) }
-                    return Door(label: d.label, statusPin: d.statusPin, relayPin: d.relayPin, imageName: image)
+                    return Door(
+                        label: d.label, statusPin: d.statusPin, relayPin: d.relayPin,
+                        imageName: image,
+                        streamEnabled: d.streamEnabled ?? false,
+                        streamURL: d.streamURL ?? "")
                 })
         }
         if replace {
             controllers = imported
             confirmBeforeAction = file.confirmBeforeAction
+            if let v = file.darkModeEnabled { darkModeEnabled = v }
+            if let v = file.showCameraOnClose { showCameraOnClose = v }
+            if let v = file.streamSeconds { streamSeconds = v }
+            if let v = file.backgroundHex { backgroundHex = v }
+            if let v = file.appTitle { appTitle = v }
         } else {
             controllers.append(contentsOf: imported)
         }

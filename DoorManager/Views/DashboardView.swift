@@ -1,6 +1,12 @@
 import SwiftUI
 import UIKit
 
+struct ActiveStream: Identifiable {
+    let id = UUID()
+    let title: String
+    let url: URL
+}
+
 struct DashboardView: View {
     @EnvironmentObject private var store: AppStore
     @StateObject private var hub = MonitorHub()
@@ -10,25 +16,46 @@ struct DashboardView: View {
     @State private var settingsPath: [UUID] = []
     @State private var pending: PendingAction?
     @State private var toast: String?
+    @State private var activeStream: ActiveStream?
+
+    private var streaming: Bool { activeStream != nil }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                header
-                if store.controllers.isEmpty { emptyState }
-                ForEach(store.controllers) { controller in
-                    if let monitor = hub.monitors[controller.id] {
-                        ControllerCard(monitor: monitor) { door in
-                            handleTap(monitor, door)
+        VStack(spacing: 10) {
+            header
+                .padding(.horizontal, 14)
+
+            if let stream = activeStream {
+                StreamPanel(
+                    title: stream.title,
+                    url: stream.url,
+                    seconds: store.streamSeconds,
+                    onClose: { closeStream(stream.id) })
+                    .id(stream.id)
+                    .padding(.horizontal, 14)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                Spacer(minLength: 0)
+            }
+
+            ScrollView {
+                VStack(spacing: streaming ? 8 : 14) {
+                    if store.controllers.isEmpty { emptyState }
+                    ForEach(store.controllers) { controller in
+                        if let monitor = hub.monitors[controller.id] {
+                            ControllerCard(monitor: monitor, compact: streaming) { door in
+                                handleTap(monitor, door)
+                            }
                         }
                     }
+                    refreshFooter
                 }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 24)
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 24)
+            .refreshable { await hub.refreshAll() }
+            .frame(maxHeight: streaming ? 330 : .infinity)
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .refreshable { await hub.refreshAll() }
+        .background(store.backgroundColor.ignoresSafeArea())
         .overlay {
             if let pending {
                 ConfirmDialog(
@@ -42,25 +69,32 @@ struct DashboardView: View {
             }
         }
         .overlay(alignment: .bottom) { toastView }
+        .animation(.easeInOut(duration: 0.25), value: activeStream?.id)
         .animation(.easeInOut(duration: 0.15), value: pending?.id)
         .sheet(isPresented: $showSettings, onDismiss: { settingsPath = [] }) {
             SettingsView(path: $settingsPath)
                 .environmentObject(store)
+                .preferredColorScheme(store.darkModeEnabled ? .dark : .light)
         }
         .onAppear {
             hub.sync(store.controllers)
             hub.setActive(true)
         }
         .onChange(of: store.controllers) { hub.sync($0) }
-        .onChange(of: scenePhase) { hub.setActive($0 == .active) }
+        .onChange(of: scenePhase) { phase in
+            hub.setActive(phase == .active)
+            if phase != .active { activeStream = nil }
+        }
     }
 
     // MARK: Pieces
 
     private var header: some View {
         HStack {
-            Text("Door Manager")
+            Text(store.displayTitle)
                 .font(.system(size: 30, weight: .bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .foregroundColor(.accentColor)
             Spacer()
             circleButton("plus") {
@@ -111,6 +145,25 @@ struct DashboardView: View {
         .clipShape(RoundedRectangle(cornerRadius: 18))
     }
 
+    /// Sits at the very bottom of the list. Tapping it refreshes too.
+    private var refreshFooter: some View {
+        Button {
+            Task { await hub.refreshAll() }
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: "arrow.down")
+                    .font(.system(size: 14, weight: .semibold))
+                Text("Pull to refresh status")
+                    .font(.footnote)
+            }
+            .foregroundColor(Theme.hint)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
+        }
+        .buttonStyle(.plain)
+    }
+
     @ViewBuilder
     private var toastView: some View {
         if let toast {
@@ -143,8 +196,20 @@ struct DashboardView: View {
         Task { @MainActor in
             if let message = await action.monitor.operate(action.door) {
                 showToast(message)
+                return
+            }
+            // Only Close shows the camera, and only for doors with streaming switched on.
+            if action.isOpen,
+               store.showCameraOnClose,
+               action.door.streamEnabled,
+               let url = action.door.validStreamURL {
+                activeStream = ActiveStream(title: action.door.label, url: url)
             }
         }
+    }
+
+    private func closeStream(_ id: UUID) {
+        if activeStream?.id == id { activeStream = nil }
     }
 
     private func showToast(_ text: String) {
