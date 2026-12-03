@@ -42,11 +42,39 @@ struct Door: Identifiable, Codable, Equatable {
     }
 
     /// A usable stream address, or nil when streaming isn't set up for this door.
+    /// Usernames and passwords containing characters like @ # / ? : are encoded automatically.
     var validStreamURL: URL? {
-        let trimmed = streamURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let url = URL(string: trimmed), url.scheme != nil, url.host != nil else {
-            return nil
+        Door.normalizedStreamURL(streamURL)
+    }
+
+    static func normalizedStreamURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let schemeRange = trimmed.range(of: "://") else { return nil }
+
+        let scheme = String(trimmed[..<schemeRange.lowerBound])
+        var rest = String(trimmed[schemeRange.upperBound...])
+        guard !scheme.isEmpty, !rest.isEmpty else { return nil }
+
+        if let at = rest.lastIndex(of: "@") {
+            let userInfo = String(rest[..<at])
+            let hostAndPath = String(rest[rest.index(after: at)...])
+            let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+
+            func encode(_ text: String) -> String {
+                let plain = text.removingPercentEncoding ?? text
+                return plain.addingPercentEncoding(withAllowedCharacters: unreserved) ?? plain
+            }
+
+            if let colon = userInfo.firstIndex(of: ":") {
+                let user = String(userInfo[..<colon])
+                let password = String(userInfo[userInfo.index(after: colon)...])
+                rest = "\(encode(user)):\(encode(password))@\(hostAndPath)"
+            } else {
+                rest = "\(encode(userInfo))@\(hostAndPath)"
+            }
         }
+
+        guard let url = URL(string: "\(scheme)://\(rest)"), url.host != nil else { return nil }
         return url
     }
 }

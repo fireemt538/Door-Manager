@@ -2,29 +2,33 @@ import SwiftUI
 import UIKit
 import VLCKitSPM
 
-/// Owns one VLC player for the life of a stream pop-up.
+/// Owns one VLC player for the life of a stream pop-up, and reports whether it is connecting, playing, or failed.
 @MainActor
 final class StreamController: ObservableObject {
-    @Published private(set) var isPlaying = false
+    enum Phase: Equatable {
+        case connecting
+        case playing
+        case failed(String)
+    }
+
+    @Published private(set) var phase: Phase = .connecting
 
     let player = VLCMediaPlayer()
     private var timer: Timer?
+    private var url: URL?
+    private var started = false
+    private var triedUDP = false
+    private var attemptStarted = Date()
 
     func start(url: URL, in view: UIView) {
+        guard !started else { return }
+        started = true
+        self.url = url
         player.drawable = view
-        let media = VLCMedia(url: url)
-        media.addOption(":network-caching=300")
-        media.addOption(":rtsp-tcp")
-        player.media = media
-        player.play()
+        begin(tcp: true)
 
-        timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                let playing = self.player.isPlaying
-                if playing != self.isPlaying { self.isPlaying = playing }
-            }
+            Task { @MainActor in self?.poll() }
         }
     }
 
@@ -34,23 +38,91 @@ final class StreamController: ObservableObject {
         player.stop()
         player.drawable = nil
     }
+
+    private func begin(tcp: Bool) {
+        guard let url else { return }
+        player.stop()
+        let media = VLCMedia(url: url)
+        media.addOption(":network-caching=500")
+        if tcp { media.addOption(":rtsp-tcp") }
+        player.media = media
+        player.play()
+        attemptStarted = Date()
+    }
+
+    private func poll() {
+        if case .failed = phase { return }
+
+        if player.isPlaying {
+            if phase != .playing { phase = .playing }
+            return
+        }
+
+        let state = player.state
+        let errored = (state == .error)
+
+        if phase == .playing {
+            if errored || state == .ended || state == .stopped {
+                fail("The camera stopped sending video.")
+            }
+            return
+        }
+
+        let waited = Date().timeIntervalSince(attemptStarted)
+        if errored || waited > 8 {
+            if !triedUDP {
+                // Some cameras only work over one transport. Try the other.
+                triedUDP = true
+                begin(tcp: false)
+            } else {
+                fail(errored
+                     ? "The camera refused the connection. Check the address, username, and password."
+                     : "No video received. Check the address, username, and password, and that this phone can reach the camera.")
+            }
+        }
+    }
+
+    private func fail(_ message: String) {
+        phase = .failed(message)
+        timer?.invalidate()
+        timer = nil
+        player.stop()
+    }
+}
+
+/// Starts playback only once the view is actually on screen, so VLC has a real surface to draw into.
+final class PlayerHostView: UIView {
+    var onAttach: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, let callback = onAttach {
+            onAttach = nil
+            callback()
+        }
+    }
 }
 
 struct VLCVideoView: UIViewRepresentable {
     let url: URL
-    @ObservedObject var controller: StreamController
+    let controller: StreamController
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+    func makeUIView(context: Context) -> PlayerHostView {
+        let view = PlayerHostView()
         view.backgroundColor = .black
-        controller.start(url: url, in: view)
+        view.onAttach = { [weak view, controller, url] in
+            guard let view else { return }
+            Task { @MainActor in
+                controller.start(url: url, in: view)
+            }
+        }
         return view
     }
 
-    func updateUIView(_ uiView: UIView, context: Context) {}
+    func updateUIView(_ uiView: PlayerHostView, context: Context) {}
 }
 
-/// A live camera pop-up that closes itself after `seconds`.
+/// A live camera pop-up. The countdown starts when video appears, then it closes itself after `seconds`.
 struct StreamPanel: View {
     let title: String
     let url: URL
@@ -59,6 +131,7 @@ struct StreamPanel: View {
 
     @StateObject private var controller = StreamController()
     @State private var remaining: Int
+    @State private var failedTicks = 0
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     init(title: String, url: URL, seconds: Int, onClose: @escaping () -> Void) {
@@ -94,18 +167,70 @@ struct StreamPanel: View {
 
             ZStack {
                 VLCVideoView(url: url, controller: controller)
-                if !controller.isPlaying {
-                    VStack(spacing: 8) {
-                        ProgressView().tint(.white)
-                        Text("Connecting to camera…")
-                            .font(.footnote)
-                            .foregroundColor(.white.opacity(0.8))
-                    }
-                }
+                overlay
             }
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .background(Color.black)
 
+            footer
+                .font(.system(size: 12))
+                .foregroundColor(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+        }
+        .background(Color(red: 0.11, green: 0.11, blue: 0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .onReceive(tick) { _ in
+            switch controller.phase {
+            case .connecting:
+                break
+            case .playing:
+                if remaining > 1 { remaining -= 1 } else { close() }
+            case .failed:
+                failedTicks += 1
+                if failedTicks >= 12 { close() }
+            }
+        }
+        .onDisappear { controller.stop() }
+    }
+
+    @ViewBuilder
+    private var overlay: some View {
+        switch controller.phase {
+        case .connecting:
+            VStack(spacing: 8) {
+                ProgressView().tint(.white)
+                Text("Connecting to \(url.host ?? "camera")…")
+                    .font(.footnote)
+                    .foregroundColor(.white.opacity(0.8))
+            }
+        case .playing:
+            EmptyView()
+        case .failed(let message):
+            VStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 24))
+                Text("Couldn't connect to \(url.host ?? "camera")")
+                    .font(.footnote.weight(.semibold))
+                Text(message)
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                    .foregroundColor(.white.opacity(0.8))
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 16)
+        }
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        switch controller.phase {
+        case .connecting:
+            HStack(spacing: 8) {
+                Image(systemName: "clock")
+                Text("Waiting for video. The timer starts when it appears.")
+            }
+        case .playing:
             HStack(spacing: 8) {
                 Image(systemName: "clock")
                 Text("Closing stream in \(remaining) s")
@@ -113,21 +238,12 @@ struct StreamPanel: View {
                 ProgressView(value: Double(remaining), total: Double(seconds))
                     .tint(.accentColor)
             }
-            .font(.system(size: 12))
-            .foregroundColor(.white)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-        }
-        .background(Color(red: 0.11, green: 0.11, blue: 0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .onReceive(tick) { _ in
-            if remaining > 1 {
-                remaining -= 1
-            } else {
-                close()
+        case .failed:
+            HStack(spacing: 8) {
+                Image(systemName: "xmark.octagon")
+                Text("This window closes shortly. Tap X to close it now.")
             }
         }
-        .onDisappear { controller.stop() }
     }
 
     private func close() {
