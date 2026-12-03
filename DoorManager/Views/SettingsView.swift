@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var pendingImport: Data?
     @State private var showImportChoice = false
     @State private var alertMessage: String?
+    @State private var showScanner = false
 
     private static let swatches: [(name: String, hex: String)] = [
         ("Light blue", "D6E8FA"),
@@ -116,6 +117,11 @@ struct SettingsView: View {
                                 .foregroundColor(.secondary)
                         }
                     }
+                    Button {
+                        showScanner = true
+                    } label: {
+                        Label("Scan network for RTSP streams", systemImage: "dot.radiowaves.left.and.right")
+                    }
                 } header: {
                     Text("Camera streams")
                 } footer: {
@@ -201,6 +207,11 @@ struct SettingsView: View {
             }
             .navigationDestination(for: UUID.self) { id in
                 ControllerEditView(controller: binding(for: id), onDelete: { delete(id) })
+            }
+            .sheet(isPresented: $showScanner) {
+                CameraScanView()
+                    .environmentObject(store)
+                    .preferredColorScheme(store.darkModeEnabled ? .dark : .light)
             }
             .confirmationDialog("Import settings", isPresented: $showImportChoice, titleVisibility: .visible) {
                 Button("Replace everything", role: .destructive) { runImport(replace: true) }

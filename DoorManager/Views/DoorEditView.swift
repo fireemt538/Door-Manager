@@ -9,6 +9,7 @@ struct DoorEditView: View {
     @State private var showCamera = false
     @State private var testStream: ActiveStream?
     @State private var streamMessage: String?
+    @State private var showScanner = false
 
     private func pinText(_ pin: Int, analog: Bool) -> String {
         analog ? "\(pin) (A\(pin))" : "\(pin) (D\(pin))"
@@ -77,6 +78,11 @@ struct DoorEditView: View {
                     .autocorrectionDisabled()
                     .font(.system(size: 14))
                 Button {
+                    showScanner = true
+                } label: {
+                    Label("Find cameras on network", systemImage: "dot.radiowaves.left.and.right")
+                }
+                Button {
                     if let url = door.validStreamURL {
                         testStream = ActiveStream(title: door.label, url: url)
                     } else {
@@ -126,6 +132,14 @@ struct DoorEditView: View {
                 }
             }
             .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $showScanner) {
+            CameraScanView(onSelect: { url in
+                door.streamURL = url
+                door.streamEnabled = true
+                showScanner = false
+            })
+            .environmentObject(store)
         }
         .alert("Camera stream", isPresented: Binding(
             get: { streamMessage != nil },
