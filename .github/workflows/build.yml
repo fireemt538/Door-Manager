@@ -18,16 +18,11 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Compile check (iOS Simulator)
+      - name: Resolve packages (VLCKit)
         run: |
-          xcodebuild \
+          xcodebuild -resolvePackageDependencies \
             -project DoorManager.xcodeproj \
-            -scheme DoorManager \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO \
-            build
+            -scheme DoorManager
 
       - name: Build unsigned IPA (device)
         run: |
