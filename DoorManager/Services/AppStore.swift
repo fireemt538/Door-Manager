@@ -149,7 +149,8 @@ final class AppStore: ObservableObject {
                             streamURL: d.streamURL,
                             streamKind: d.streamKind.rawValue,
                             streamUsername: d.streamUsername,
-                            streamPassword: d.streamPassword)
+                            streamPassword: d.streamPassword,
+                            streamChannel: d.streamChannel)
                     })
             })
         let encoder = JSONEncoder()
@@ -177,7 +178,8 @@ final class AppStore: ObservableObject {
                         streamURL: d.streamURL ?? "",
                         streamKind: d.streamKind.flatMap { StreamKind(rawValue: $0) } ?? .rtsp,
                         streamUsername: d.streamUsername ?? "",
-                        streamPassword: d.streamPassword ?? "")
+                        streamPassword: d.streamPassword ?? "",
+                        streamChannel: d.streamChannel ?? 0)
                 })
         }
         if replace {

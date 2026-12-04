@@ -18,6 +18,8 @@ struct SnapshotSource {
     let username: String?
     let password: String?
     let isReolink: Bool
+    /// Camera number on an NVR, starting at 0.
+    let channel: Int
 
     /// A fresh address for each picture (the random part stops caching).
     func makeURL() -> URL {
@@ -28,7 +30,7 @@ struct SnapshotSource {
         }
         var items = [
             URLQueryItem(name: "cmd", value: "Snap"),
-            URLQueryItem(name: "channel", value: "0"),
+            URLQueryItem(name: "channel", value: String(channel)),
             URLQueryItem(name: "rs", value: String(UUID().uuidString.prefix(8)))
         ]
         if let username, !username.isEmpty { items.append(URLQueryItem(name: "user", value: encode(username))) }
@@ -56,10 +58,13 @@ struct Door: Identifiable, Codable, Equatable {
     /// Optional separate login, so it doesn't have to be part of the address.
     var streamUsername: String = ""
     var streamPassword: String = ""
+    /// NVR camera number for snapshots, starting at 0.
+    var streamChannel: Int = 0
 
     init(id: UUID = UUID(), label: String, statusPin: Int, relayPin: Int,
          imageName: String? = nil, streamEnabled: Bool = false, streamURL: String = "",
-         streamKind: StreamKind = .rtsp, streamUsername: String = "", streamPassword: String = "") {
+         streamKind: StreamKind = .rtsp, streamUsername: String = "", streamPassword: String = "",
+         streamChannel: Int = 0) {
         self.id = id
         self.label = label
         self.statusPin = statusPin
@@ -70,11 +75,12 @@ struct Door: Identifiable, Codable, Equatable {
         self.streamKind = streamKind
         self.streamUsername = streamUsername
         self.streamPassword = streamPassword
+        self.streamChannel = streamChannel
     }
 
     enum CodingKeys: String, CodingKey {
         case id, label, statusPin, relayPin, imageName, streamEnabled, streamURL
-        case streamKind, streamUsername, streamPassword
+        case streamKind, streamUsername, streamPassword, streamChannel
     }
 
     // Tolerant decoding so settings saved by older versions still load.
@@ -90,6 +96,7 @@ struct Door: Identifiable, Codable, Equatable {
         streamKind = try c.decodeIfPresent(StreamKind.self, forKey: .streamKind) ?? .rtsp
         streamUsername = try c.decodeIfPresent(String.self, forKey: .streamUsername) ?? ""
         streamPassword = try c.decodeIfPresent(String.self, forKey: .streamPassword) ?? ""
+        streamChannel = try c.decodeIfPresent(Int.self, forKey: .streamChannel) ?? 0
     }
 
     /// A usable RTSP address, or nil. Usernames and passwords in it are encoded only where needed.
@@ -114,11 +121,11 @@ struct Door: Identifiable, Codable, Equatable {
             }
             return .rtsp(url: url, username: nil, password: nil)
         case .snapshot:
-            return Door.snapshotSource(raw: streamURL, username: username, password: password).map { .snapshot($0) }
+            return Door.snapshotSource(raw: streamURL, username: username, password: password, channel: streamChannel).map { .snapshot($0) }
         }
     }
 
-    static func snapshotSource(raw: String, username: String?, password: String?) -> SnapshotSource? {
+    static func snapshotSource(raw: String, username: String?, password: String?, channel: Int) -> SnapshotSource? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let text = trimmed.contains("://") ? trimmed : "http://" + trimmed
@@ -133,9 +140,9 @@ struct Door: Identifiable, Codable, Equatable {
             parts.user = nil
             parts.password = nil
             parts.path = ""
-            return SnapshotSource(base: parts.url ?? url, username: user, password: pass, isReolink: true)
+            return SnapshotSource(base: parts.url ?? url, username: user, password: pass, isReolink: true, channel: channel)
         }
-        return SnapshotSource(base: url, username: user, password: pass, isReolink: false)
+        return SnapshotSource(base: url, username: user, password: pass, isReolink: false, channel: channel)
     }
 
     static func normalizedStreamURL(_ raw: String) -> URL? {
@@ -198,6 +205,7 @@ struct ExportDoor: Codable {
     var streamKind: String?
     var streamUsername: String?
     var streamPassword: String?
+    var streamChannel: Int?
 }
 
 struct ExportController: Codable {

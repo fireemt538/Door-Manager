@@ -101,6 +101,18 @@ struct DoorEditView: View {
                     .autocorrectionDisabled()
                 SecureField("Password (optional)", text: $door.streamPassword)
 
+                if door.streamKind == .snapshot {
+                    Stepper(value: Binding(
+                        get: { door.streamChannel + 1 },
+                        set: { door.streamChannel = max(0, $0 - 1) }), in: 1...32) {
+                        HStack {
+                            Text("NVR camera number")
+                            Spacer()
+                            Text("\(door.streamChannel + 1)").foregroundColor(.secondary)
+                        }
+                    }
+                }
+
                 if door.streamKind == .rtsp {
                     Button {
                         showScanner = true
@@ -209,7 +221,7 @@ struct DoorEditView: View {
         case .rtsp:
             return "\(when) Enter the login in the Username and Password boxes, or in the address. Boxes are the safer choice if the password has special characters."
         case .snapshot:
-            return "\(when) Snapshots show a new picture about once a second and don't use the video player. For a Reolink camera, enter just its IP address, like 192.168.0.100, plus the username and password."
+            return "\(when) Snapshots show a new picture about once a second and don't use the video player. For a Reolink camera, enter just its IP address, like 192.168.0.100, plus the username and password. On an NVR, set the NVR camera number (1 is the first camera). Leave it at 1 for a single camera."
         }
     }
 
