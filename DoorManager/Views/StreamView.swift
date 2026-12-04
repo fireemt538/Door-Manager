@@ -19,6 +19,13 @@ final class StreamController: ObservableObject {
     private var started = false
     private var triedUDP = false
     private var attemptStarted = Date()
+    private var lastStateName = "unknown"
+
+    private static func stateName(_ state: VLCMediaPlayerState) -> String {
+        let names = ["stopped", "opening", "buffering", "ended", "error", "playing", "paused", "starting"]
+        let index = Int(state.rawValue)
+        return names.indices.contains(index) ? names[index] : "state \(index)"
+    }
 
     func start(url: URL, in view: UIView) {
         guard !started else { return }
@@ -70,14 +77,15 @@ final class StreamController: ObservableObject {
 
         let waited = Date().timeIntervalSince(attemptStarted)
         if errored || waited > 8 {
+            lastStateName = Self.stateName(state)
             if !triedUDP {
                 // Some cameras only work over one transport. Try the other.
                 triedUDP = true
                 begin(tcp: false)
             } else {
-                fail(errored
-                     ? "The camera refused the connection. Check the address, username, and password."
-                     : "No video received. Check the address, username, and password, and that this phone can reach the camera.")
+                fail((errored
+                      ? "The camera refused the connection. Check the address, username, and password."
+                      : "No video received.") + " (Player state: \(lastStateName).)")
             }
         }
     }
@@ -96,10 +104,19 @@ final class PlayerHostView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, let callback = onAttach {
-            onAttach = nil
-            callback()
-        }
+        startIfReady()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        startIfReady()
+    }
+
+    /// VLC draws into this view, so wait until it is on screen and has a real (non-zero) size.
+    private func startIfReady() {
+        guard window != nil, bounds.width > 1, bounds.height > 1, let callback = onAttach else { return }
+        onAttach = nil
+        callback()
     }
 }
 
@@ -216,6 +233,10 @@ struct StreamPanel: View {
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundColor(.white.opacity(0.8))
+                Text(Door.maskedDescription(of: url))
+                    .font(.system(size: 10, design: .monospaced))
+                    .multilineTextAlignment(.center)
+                    .foregroundColor(.white.opacity(0.6))
             }
             .foregroundColor(.white)
             .padding(.horizontal, 16)

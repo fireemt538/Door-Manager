@@ -10,6 +10,7 @@ struct DoorEditView: View {
     @State private var testStream: ActiveStream?
     @State private var streamMessage: String?
     @State private var showScanner = false
+    @State private var testingConnection = false
 
     private func pinText(_ pin: Int, analog: Bool) -> String {
         analog ? "\(pin) (A\(pin))" : "\(pin) (D\(pin))"
@@ -91,6 +92,28 @@ struct DoorEditView: View {
                 } label: {
                     Label("Test stream", systemImage: "play.circle")
                 }
+                Button {
+                    guard let url = door.validStreamURL else {
+                        streamMessage = "Enter a full stream address first, like rtsp://192.168.0.50:554/stream1."
+                        return
+                    }
+                    testingConnection = true
+                    Task { @MainActor in
+                        let result = await RTSPTester.run(url: url)
+                        testingConnection = false
+                        streamMessage = result.lines.joined(separator: "\n\n")
+                    }
+                } label: {
+                    if testingConnection {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("Testing connection…")
+                        }
+                    } else {
+                        Label("Test connection (no video)", systemImage: "network")
+                    }
+                }
+                .disabled(testingConnection)
             } header: {
                 Text("Camera stream")
             } footer: {

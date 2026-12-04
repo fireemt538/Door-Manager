@@ -122,3 +122,12 @@ struct ExportFile: Codable {
     var appTitle: String?
     var controllers: [ExportController]
 }
+
+extension Door {
+    /// The stream address with the password hidden, safe to show on screen.
+    static func maskedDescription(of url: URL) -> String {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+        if parts.password != nil { parts.password = "****" }
+        return parts.string ?? url.absoluteString
+    }
+}
