@@ -45,6 +45,13 @@ Streaming uses [VLCKit](https://code.videolan.org/videolan/VLCKit) through the `
 which GitHub downloads during the build. It adds roughly 50 MB or more to the app. Stream addresses can contain the
 camera password and are included in exported settings.
 
+### Snapshot mode (no video player)
+
+If live video won't play, set the door's **Camera type** to **Snapshots (HTTP)**. The app fetches a picture about once a
+second instead. For a Reolink camera enter just its IP address (for example `192.168.0.100`) plus the username and
+password; the app builds Reolink's snapshot address itself. Any other camera can use its full snapshot address.
+The login can also go in the **Username** and **Password** boxes for live video, which avoids special-character problems.
+
 ## First launch
 
 A controller called **Default Name** is created with the address `192.168.0.102`, port `8090`, and three doors:

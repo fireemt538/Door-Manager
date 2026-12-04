@@ -146,7 +146,10 @@ final class AppStore: ObservableObject {
                             label: d.label, statusPin: d.statusPin, relayPin: d.relayPin,
                             imageBase64: d.imageName.flatMap { ImageStore.data(named: $0)?.base64EncodedString() },
                             streamEnabled: d.streamEnabled,
-                            streamURL: d.streamURL)
+                            streamURL: d.streamURL,
+                            streamKind: d.streamKind.rawValue,
+                            streamUsername: d.streamUsername,
+                            streamPassword: d.streamPassword)
                     })
             })
         let encoder = JSONEncoder()
@@ -171,7 +174,10 @@ final class AppStore: ObservableObject {
                         label: d.label, statusPin: d.statusPin, relayPin: d.relayPin,
                         imageName: image,
                         streamEnabled: d.streamEnabled ?? false,
-                        streamURL: d.streamURL ?? "")
+                        streamURL: d.streamURL ?? "",
+                        streamKind: d.streamKind.flatMap { StreamKind(rawValue: $0) } ?? .rtsp,
+                        streamUsername: d.streamUsername ?? "",
+                        streamPassword: d.streamPassword ?? "")
                 })
         }
         if replace {

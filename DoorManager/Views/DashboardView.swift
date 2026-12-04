@@ -4,7 +4,7 @@ import UIKit
 struct ActiveStream: Identifiable {
     let id = UUID()
     let title: String
-    let url: URL
+    let source: StreamSource
 }
 
 struct DashboardView: View {
@@ -26,9 +26,8 @@ struct DashboardView: View {
                 .padding(.horizontal, 14)
 
             if let stream = activeStream {
-                StreamPanel(
-                    title: stream.title,
-                    url: stream.url,
+                StreamHost(
+                    stream: stream,
                     seconds: store.streamSeconds,
                     onClose: { closeStream(stream.id) })
                     .id(stream.id)
@@ -202,8 +201,8 @@ struct DashboardView: View {
             if action.isOpen,
                store.showCameraOnClose,
                action.door.streamEnabled,
-               let url = action.door.validStreamURL {
-                activeStream = ActiveStream(title: action.door.label, url: url)
+               let source = action.door.streamSource {
+                activeStream = ActiveStream(title: action.door.label, source: source)
             }
         }
     }

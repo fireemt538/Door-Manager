@@ -16,6 +16,18 @@ struct DoorEditView: View {
         analog ? "\(pin) (A\(pin))" : "\(pin) (D\(pin))"
     }
 
+    private var addressPlaceholder: String {
+        door.streamKind == .rtsp
+            ? "rtsp://192.168.0.50:554/stream1"
+            : "192.168.0.50"
+    }
+
+    private var emptyAddressMessage: String {
+        door.streamKind == .rtsp
+            ? "Enter a full stream address first, like rtsp://192.168.0.50:554/stream1."
+            : "Enter the camera's address first, like 192.168.0.50."
+    }
+
     var body: some View {
         Form {
             Section {
@@ -72,54 +84,69 @@ struct DoorEditView: View {
             }
 
             Section {
-                Toggle("Enable RTSP stream on this door", isOn: $door.streamEnabled)
-                TextField("rtsp://user:password@192.168.0.50:554/stream1", text: $door.streamURL)
+                Toggle("Enable camera on this door", isOn: $door.streamEnabled)
+
+                Picker("Camera type", selection: $door.streamKind) {
+                    Text("Live video (RTSP)").tag(StreamKind.rtsp)
+                    Text("Snapshots (HTTP)").tag(StreamKind.snapshot)
+                }
+
+                TextField(addressPlaceholder, text: $door.streamURL)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.system(size: 14))
-                Button {
-                    showScanner = true
-                } label: {
-                    Label("Find cameras on network", systemImage: "dot.radiowaves.left.and.right")
+                TextField("Username (optional)", text: $door.streamUsername)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("Password (optional)", text: $door.streamPassword)
+
+                if door.streamKind == .rtsp {
+                    Button {
+                        showScanner = true
+                    } label: {
+                        Label("Find cameras on network", systemImage: "dot.radiowaves.left.and.right")
+                    }
                 }
+
                 Button {
-                    if let url = door.validStreamURL {
-                        testStream = ActiveStream(title: door.label, url: url)
+                    if let source = door.streamSource {
+                        testStream = ActiveStream(title: door.label, source: source)
                     } else {
-                        streamMessage = "Enter a full stream address first, like rtsp://192.168.0.50:554/stream1."
+                        streamMessage = emptyAddressMessage
                     }
                 } label: {
                     Label("Test stream", systemImage: "play.circle")
                 }
-                Button {
-                    guard let url = door.validStreamURL else {
-                        streamMessage = "Enter a full stream address first, like rtsp://192.168.0.50:554/stream1."
-                        return
-                    }
-                    testingConnection = true
-                    Task { @MainActor in
-                        let result = await RTSPTester.run(url: url)
-                        testingConnection = false
-                        streamMessage = result.lines.joined(separator: "\n\n")
-                    }
-                } label: {
-                    if testingConnection {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text("Testing connection…")
+
+                if door.streamKind == .rtsp {
+                    Button {
+                        guard let source = door.streamSource, case .rtsp(let url, let user, let pass) = source else {
+                            streamMessage = emptyAddressMessage
+                            return
                         }
-                    } else {
-                        Label("Test connection (no video)", systemImage: "network")
+                        testingConnection = true
+                        Task { @MainActor in
+                            let result = await RTSPTester.run(url: url, username: user, password: pass)
+                            testingConnection = false
+                            streamMessage = result.lines.joined(separator: "\n\n")
+                        }
+                    } label: {
+                        if testingConnection {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                Text("Testing connection…")
+                            }
+                        } else {
+                            Label("Test connection (no video)", systemImage: "network")
+                        }
                     }
+                    .disabled(testingConnection)
                 }
-                .disabled(testingConnection)
             } header: {
-                Text("Camera stream")
+                Text("Camera")
             } footer: {
-                Text(store.showCameraOnClose
-                     ? "When this is on, tapping Close on this door opens the live stream for \(store.streamSeconds) seconds. Stream addresses often include the camera's password."
-                     : "Camera streams are switched off in Settings. Turn on \"Show camera after Close\" to use this.")
+                Text(footerText)
             }
         }
         .scrollContentBackground(.hidden)
@@ -145,9 +172,8 @@ struct DoorEditView: View {
             ZStack {
                 store.backgroundColor.ignoresSafeArea()
                 VStack {
-                    StreamPanel(
-                        title: stream.title,
-                        url: stream.url,
+                    StreamHost(
+                        stream: stream,
                         seconds: store.streamSeconds,
                         onClose: { testStream = nil })
                         .padding(14)
@@ -158,19 +184,32 @@ struct DoorEditView: View {
         }
         .sheet(isPresented: $showScanner) {
             CameraScanView(onSelect: { url in
+                door.streamKind = .rtsp
                 door.streamURL = url
                 door.streamEnabled = true
                 showScanner = false
             })
             .environmentObject(store)
         }
-        .alert("Camera stream", isPresented: Binding(
+        .alert("Camera", isPresented: Binding(
             get: { streamMessage != nil },
             set: { if !$0 { streamMessage = nil } })
         ) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(streamMessage ?? "")
+        }
+    }
+
+    private var footerText: String {
+        let when = store.showCameraOnClose
+            ? "When this is on, tapping Close on this door shows the camera for \(store.streamSeconds) seconds."
+            : "Cameras are switched off in Settings. Turn on \"Show camera after Close\" to use this."
+        switch door.streamKind {
+        case .rtsp:
+            return "\(when) Enter the login in the Username and Password boxes, or in the address. Boxes are the safer choice if the password has special characters."
+        case .snapshot:
+            return "\(when) Snapshots show a new picture about once a second and don't use the video player. For a Reolink camera, enter just its IP address, like 192.168.0.100, plus the username and password."
         }
     }
 

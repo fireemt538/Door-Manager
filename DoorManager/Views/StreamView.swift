@@ -16,6 +16,8 @@ final class StreamController: ObservableObject {
     let player = VLCMediaPlayer()
     private var timer: Timer?
     private var url: URL?
+    private var username: String?
+    private var password: String?
     private var started = false
     private var triedUDP = false
     private var attemptStarted = Date()
@@ -27,10 +29,12 @@ final class StreamController: ObservableObject {
         return names.indices.contains(index) ? names[index] : "state \(index)"
     }
 
-    func start(url: URL, in view: UIView) {
+    func start(url: URL, username: String?, password: String?, in view: UIView) {
         guard !started else { return }
         started = true
         self.url = url
+        self.username = username
+        self.password = password
         player.drawable = view
         begin(tcp: true)
 
@@ -52,6 +56,9 @@ final class StreamController: ObservableObject {
         let media = VLCMedia(url: url)
         media.addOption(":network-caching=500")
         if tcp { media.addOption(":rtsp-tcp") }
+        // A separate login is handed to VLC directly, so nothing in it needs encoding.
+        if let username, !username.isEmpty { media.addOption(":rtsp-user=\(username)") }
+        if let password, !password.isEmpty { media.addOption(":rtsp-pwd=\(password)") }
         player.media = media
         player.play()
         attemptStarted = Date()
@@ -122,15 +129,17 @@ final class PlayerHostView: UIView {
 
 struct VLCVideoView: UIViewRepresentable {
     let url: URL
+    var username: String?
+    var password: String?
     let controller: StreamController
 
     func makeUIView(context: Context) -> PlayerHostView {
         let view = PlayerHostView()
         view.backgroundColor = .black
-        view.onAttach = { [weak view, controller, url] in
+        view.onAttach = { [weak view, controller, url, username, password] in
             guard let view else { return }
             Task { @MainActor in
-                controller.start(url: url, in: view)
+                controller.start(url: url, username: username, password: password, in: view)
             }
         }
         return view
@@ -143,6 +152,8 @@ struct VLCVideoView: UIViewRepresentable {
 struct StreamPanel: View {
     let title: String
     let url: URL
+    var username: String? = nil
+    var password: String? = nil
     let seconds: Int
     let onClose: () -> Void
 
@@ -151,9 +162,12 @@ struct StreamPanel: View {
     @State private var failedTicks = 0
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    init(title: String, url: URL, seconds: Int, onClose: @escaping () -> Void) {
+    init(title: String, url: URL, username: String? = nil, password: String? = nil,
+         seconds: Int, onClose: @escaping () -> Void) {
         self.title = title
         self.url = url
+        self.username = username
+        self.password = password
         self.seconds = max(1, seconds)
         self.onClose = onClose
         _remaining = State(initialValue: max(1, seconds))
@@ -183,7 +197,7 @@ struct StreamPanel: View {
             .padding(.vertical, 9)
 
             ZStack {
-                VLCVideoView(url: url, controller: controller)
+                VLCVideoView(url: url, username: username, password: password, controller: controller)
                 overlay
             }
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
@@ -270,5 +284,225 @@ struct StreamPanel: View {
     private func close() {
         controller.stop()
         onClose()
+    }
+}
+
+
+// MARK: - Snapshots (no video player)
+
+enum SnapshotFetcher {
+    struct Problem: Error { let message: String }
+
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 5
+        config.timeoutIntervalForResource = 8
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
+    static func fetch(_ url: URL) async -> Result<UIImage, Problem> {
+        do {
+            let (data, response) = try await session.data(from: url)
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                return .failure(Problem(message: "The camera replied with HTTP \(http.statusCode)."))
+            }
+            if let image = UIImage(data: data) { return .success(image) }
+            let snippet = String(decoding: data.prefix(140), as: UTF8.self)
+                .replacingOccurrences(of: "\n", with: " ")
+            return .failure(Problem(message: "The camera sent something that isn't a picture. Check the username and password. (\(snippet))"))
+        } catch {
+            return .failure(Problem(message: "Couldn't reach the camera over HTTP. Check the address, and that HTTP is turned on at the camera."))
+        }
+    }
+}
+
+@MainActor
+final class SnapshotController: ObservableObject {
+    @Published private(set) var phase: StreamController.Phase = .connecting
+    @Published private(set) var image: UIImage?
+
+    private var task: Task<Void, Never>?
+
+    func start(_ source: SnapshotSource) {
+        guard task == nil else { return }
+        task = Task { [weak self] in
+            var failures = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                switch await SnapshotFetcher.fetch(source.makeURL()) {
+                case .success(let picture):
+                    failures = 0
+                    self.image = picture
+                    if self.phase != .playing { self.phase = .playing }
+                case .failure(let problem):
+                    failures += 1
+                    if failures >= (self.image == nil ? 3 : 8) {
+                        self.phase = .failed(problem.message)
+                        self.task = nil
+                        return
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 800_000_000)
+            }
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+    }
+}
+
+/// Shows a picture from the camera about once a second. The countdown starts with the first picture.
+struct SnapshotPanel: View {
+    let title: String
+    let source: SnapshotSource
+    let seconds: Int
+    let onClose: () -> Void
+
+    @StateObject private var controller = SnapshotController()
+    @State private var remaining: Int
+    @State private var failedTicks = 0
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    init(title: String, source: SnapshotSource, seconds: Int, onClose: @escaping () -> Void) {
+        self.title = title
+        self.source = source
+        self.seconds = max(1, seconds)
+        self.onClose = onClose
+        _remaining = State(initialValue: max(1, seconds))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Circle().fill(Color.red).frame(width: 8, height: 8)
+                Text("Live (snapshots) · \(title)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    close()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .frame(width: 26, height: 26)
+                        .background(Color.white.opacity(0.18))
+                        .clipShape(Circle())
+                }
+                .accessibilityLabel("Close stream")
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+
+            ZStack {
+                Color.black
+                if let image = controller.image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                }
+                overlay
+            }
+            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .clipped()
+
+            footer
+                .font(.system(size: 12))
+                .foregroundColor(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+        }
+        .background(Color(red: 0.11, green: 0.11, blue: 0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .onAppear { controller.start(source) }
+        .onReceive(tick) { _ in
+            switch controller.phase {
+            case .connecting:
+                break
+            case .playing:
+                if remaining > 1 { remaining -= 1 } else { close() }
+            case .failed:
+                failedTicks += 1
+                if failedTicks >= 12 { close() }
+            }
+        }
+        .onDisappear { controller.stop() }
+    }
+
+    @ViewBuilder
+    private var overlay: some View {
+        switch controller.phase {
+        case .connecting:
+            VStack(spacing: 8) {
+                ProgressView().tint(.white)
+                Text("Getting a picture from \(source.base.host ?? "camera")…")
+                    .font(.footnote)
+                    .foregroundColor(.white.opacity(0.8))
+            }
+        case .playing:
+            EmptyView()
+        case .failed(let message):
+            VStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 24))
+                Text("Couldn't get a picture from \(source.base.host ?? "camera")")
+                    .font(.footnote.weight(.semibold))
+                Text(message)
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                    .foregroundColor(.white.opacity(0.8))
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 16)
+        }
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        switch controller.phase {
+        case .connecting:
+            HStack(spacing: 8) {
+                Image(systemName: "clock")
+                Text("Waiting for the first picture. The timer starts when it appears.")
+            }
+        case .playing:
+            HStack(spacing: 8) {
+                Image(systemName: "clock")
+                Text("Closing in \(remaining) s")
+                    .monospacedDigit()
+                ProgressView(value: Double(remaining), total: Double(seconds))
+                    .tint(.accentColor)
+            }
+        case .failed:
+            HStack(spacing: 8) {
+                Image(systemName: "xmark.octagon")
+                Text("This window closes shortly. Tap X to close it now.")
+            }
+        }
+    }
+
+    private func close() {
+        controller.stop()
+        onClose()
+    }
+}
+
+/// Picks the right pop-up for the door's camera type.
+struct StreamHost: View {
+    let stream: ActiveStream
+    let seconds: Int
+    let onClose: () -> Void
+
+    var body: some View {
+        switch stream.source {
+        case .rtsp(let url, let username, let password):
+            StreamPanel(title: stream.title, url: url, username: username, password: password,
+                        seconds: seconds, onClose: onClose)
+        case .snapshot(let source):
+            SnapshotPanel(title: stream.title, source: source, seconds: seconds, onClose: onClose)
+        }
     }
 }

@@ -108,15 +108,15 @@ enum RTSPTester {
         var body = ""
     }
 
-    static func run(url: URL) async -> RTSPTestResult {
+    static func run(url: URL, username: String? = nil, password: String? = nil) async -> RTSPTestResult {
         guard let host = url.host else {
             return RTSPTestResult(lines: ["That address has no host."])
         }
         let port = UInt16(url.port ?? 554)
         var lines = ["Address: \(Door.maskedDescription(of: url))"]
 
-        let user = url.user.map { $0.removingPercentEncoding ?? $0 }
-        let pass = url.password.map { $0.removingPercentEncoding ?? $0 }
+        let user = username ?? url.user.map { $0.removingPercentEncoding ?? $0 }
+        let pass = password ?? url.password.map { $0.removingPercentEncoding ?? $0 }
         if let user, let pass {
             lines.append("Using username \"\(user)\" and a \(pass.count)-character password.")
         }
