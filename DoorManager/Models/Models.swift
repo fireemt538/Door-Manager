@@ -58,19 +58,22 @@ struct Door: Identifiable, Codable, Equatable {
         if let at = rest.lastIndex(of: "@") {
             let userInfo = String(rest[..<at])
             let hostAndPath = String(rest[rest.index(after: at)...])
-            let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+            // Leave characters that are legal in a login exactly as typed (including ! $ & ' ( ) * + , ; =).
+            // Only encode the ones that would break the address, like @ / ? # and spaces.
+            let userAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~!$&'()*+,;="))
+            let passwordAllowed = userAllowed.union(CharacterSet(charactersIn: ":"))
 
-            func encode(_ text: String) -> String {
+            func encode(_ text: String, allowed: CharacterSet) -> String {
                 let plain = text.removingPercentEncoding ?? text
-                return plain.addingPercentEncoding(withAllowedCharacters: unreserved) ?? plain
+                return plain.addingPercentEncoding(withAllowedCharacters: allowed) ?? plain
             }
 
             if let colon = userInfo.firstIndex(of: ":") {
                 let user = String(userInfo[..<colon])
                 let password = String(userInfo[userInfo.index(after: colon)...])
-                rest = "\(encode(user)):\(encode(password))@\(hostAndPath)"
+                rest = "\(encode(user, allowed: userAllowed)):\(encode(password, allowed: passwordAllowed))@\(hostAndPath)"
             } else {
-                rest = "\(encode(userInfo))@\(hostAndPath)"
+                rest = "\(encode(userInfo, allowed: userAllowed))@\(hostAndPath)"
             }
         }
 
